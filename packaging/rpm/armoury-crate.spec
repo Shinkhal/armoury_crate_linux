@@ -37,6 +37,9 @@ install -Dpm 0644 %{_sourcedir}/armoury-crate.svg %{buildroot}%{_datadir}/icons/
 %{_datadir}/icons/hicolor/scalable/apps/armoury-crate.svg
 
 %changelog
+* Tue Dec 08 2026 Shinkhal Sinha <shinkhalsinha@gmail.com> - 0.4.2-1
+- Use service-managed GPU state and simplify GPU switching to one logout prompt
+
 * Wed Nov 25 2026 Shinkhal Sinha <shinkhalsinha@gmail.com> - 0.4.1-1
 - Make GUI regression tests skip cleanly when GTK/PyGObject is unavailable
 

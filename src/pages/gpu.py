@@ -220,8 +220,11 @@ class GpuPage:
         return button, status
 
     def _read_gpu_state(self):
-        # Prefer the ASUS firmware attribute when present. It is the persistent
-        # control on this laptop; supergfxd otherwise restores Hybrid at boot.
+        # The running service owns driver unloading and PCI removal. Firmware
+        # flags can remain unchanged after a successful service-managed switch.
+        state, error = _read_supergfxctl_state()
+        if state:
+            return state, None
         result = command(["asusctl", "armoury", "list"])
         attributes = {}
         if result.returncode == 0:
@@ -244,9 +247,6 @@ class GpuPage:
                     "attributes": attributes,
                 }, None
 
-        state, error = _read_supergfxctl_state()
-        if state:
-            return state, None
         armoury_error = (result.stderr or result.stdout).strip()
         if "dgpu_disable" not in attributes:
             detail = armoury_error or "ASUS dGPU firmware control is not available"
@@ -355,9 +355,7 @@ class GpuPage:
             self.dashboard_gpu_mode_value.set_text(shown_dashboard_mode)
 
     def on_request_gpu(self, _button, card_title):
-        # Ignore repeated clicks while the same confirmation is already open.
-        # Otherwise Adw.AlertDialog creates a separate modal for every click.
-        if getattr(self, "gpu_confirmation_dialog", None) is not None:
+        if getattr(self, "gpu_switch_in_progress", False) or getattr(self, "gpu_action_dialog", None) is not None:
             return
         mode = next((mode for title, mode, _description, _icon in GPU_MODE_CARDS if title == card_title), None)
         if mode is None or mode not in self.gpu_supported_modes:
@@ -366,28 +364,14 @@ class GpuPage:
         if mode == current and self.gpu_pending_mode is None:
             self.toast(f"{card_title} is already active")
             return
-        reboot_note = " The change takes effect after reboot." if self.gpu_backend == "armoury" else ""
-        dialog = Adw.AlertDialog(
-            heading="Change GPU mode?",
-            body=f"Switch from {self._card_title_for_mode(current)} to {card_title}?{reboot_note}",
-        )
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("apply", "Change mode")
-        dialog.set_response_appearance("apply", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.connect("response", self.on_gpu_response, mode, card_title)
-        self.gpu_confirmation_dialog = dialog
-        dialog.present(self)
+        self._start_gpu_switch(mode, card_title)
 
     @staticmethod
     def _card_title_for_mode(mode):
         return next((title for title, value, _description, _icon in GPU_MODE_CARDS if value == mode), mode)
 
-    def on_gpu_response(self, dialog, response, mode, card_title):
-        if self.gpu_confirmation_dialog is dialog:
-            self.gpu_confirmation_dialog = None
-        if response != "apply":
-            return
+    def _start_gpu_switch(self, mode, card_title):
+        self.gpu_switch_in_progress = True
         self.gpu_mode_feedback.set_text(f"Applying {card_title}… The app will remain responsive.")
         for button in self.gpu_cards.values():
             button.set_sensitive(False)
@@ -402,6 +386,7 @@ class GpuPage:
         )
 
     def _finish_gpu_switch(self, future, mode, card_title):
+        self.gpu_switch_in_progress = False
         try:
             result = future.result()
         except Exception as error:
@@ -420,7 +405,7 @@ class GpuPage:
                     f"{card_title} · pending reboot" if self.gpu_backend == "armoury" else f"{card_title} · pending"
                 )
             self.toast(f"{card_title} change requested")
-            self._show_gpu_restart_prompt(card_title)
+            self._show_gpu_restart_prompt(card_title, result.stdout)
             self.refresh_gpu_state()
         else:
             detail = (result.stderr or result.stdout).strip() or "GPU mode command failed"
@@ -429,25 +414,29 @@ class GpuPage:
             self.refresh_gpu_state()
         return GLib.SOURCE_REMOVE
 
-    def _show_gpu_restart_prompt(self, card_title):
-        """Offer the user an immediate restart after a mode change."""
+    def _show_gpu_restart_prompt(self, card_title, action=""):
+        """Offer the session action required by the selected backend."""
         if getattr(self, "gpu_action_dialog", None) is not None:
             return
-        if self.gpu_backend == "armoury":
-            body = (
-                f"{card_title} is ready to apply. Restart now to activate the new GPU mode, "
-                "or continue working and restart later."
-            )
+        action = action.lower()
+        if self.gpu_backend == "armoury" or "reboot" in action or "restart" in action:
+            response, title, button = "restart", "Restart to apply GPU mode?", "Restart now"
+            instruction = "restart"
+        elif "logout" in action or "log out" in action:
+            response, title, button = "logout", "Log out to apply GPU mode?", "Log out now"
+            instruction = "log out"
         else:
-            body = (
-                f"{card_title} is ready to apply. Restart now to finish the GPU mode change, "
-                "or restart later."
-            )
-        dialog = Adw.AlertDialog(heading="Restart to apply GPU mode?", body=body)
+            return
+        self.gpu_mode_feedback.set_text(f"{card_title} is pending. Save your work and {instruction} to apply it.")
+        dialog = Adw.AlertDialog(
+            heading=title,
+            body=f"Save your work before you {instruction} to activate {card_title}. You can also choose Later and {instruction} when ready.",
+        )
         dialog.add_response("later", "Later")
-        dialog.add_response("restart", "Restart now")
-        dialog.set_response_appearance("restart", Adw.ResponseAppearance.SUGGESTED)
-        dialog.set_default_response("restart")
+        dialog.add_response(response, button)
+        dialog.set_response_appearance(response, Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("later")
+        dialog.set_close_response("later")
         dialog.connect("response", self.on_gpu_action_response)
         self.gpu_action_dialog = dialog
         dialog.present(self)
@@ -455,11 +444,22 @@ class GpuPage:
     def on_gpu_action_response(self, dialog, response):
         if self.gpu_action_dialog is dialog:
             self.gpu_action_dialog = None
-        if response != "restart":
+        if response not in ("restart", "logout"):
             return
-        self.gpu_mode_feedback.set_text("Restarting to apply the GPU mode…")
+        self.gpu_mode_feedback.set_text("Logging out to apply the GPU mode…" if response == "logout" else "Restarting to apply the GPU mode…")
         # Keep the GTK loop free while logind authorizes and schedules reboot.
-        _gpu_switch_executor.submit(command, ["systemctl", "reboot"])
+        args = ["gnome-session-quit", "--logout", "--no-prompt"] if response == "logout" else ["systemctl", "reboot"]
+        future = _gpu_switch_executor.submit(command, args)
+        future.add_done_callback(lambda completed: GLib.idle_add(self._finish_gpu_session_action, completed))
+
+    def _finish_gpu_session_action(self, future):
+        try:
+            result = future.result()
+            if result.returncode != 0:
+                self.gpu_mode_feedback.set_text((result.stderr or result.stdout).strip() or "Session action failed. Log out or restart from the desktop menu.")
+        except Exception as error:
+            self.gpu_mode_feedback.set_text(f"Session action failed: {error}")
+        return GLib.SOURCE_REMOVE
 
     def _set_armoury_gpu_mode(self, mode):
         state, error = self._read_gpu_state()

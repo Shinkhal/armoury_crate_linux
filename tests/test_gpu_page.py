@@ -20,6 +20,42 @@ except Exception:
 
 @unittest.skipIf(gpu is None, "GTK bindings are unavailable")
 class GpuStateTests(unittest.TestCase):
+    @patch("pages.gpu.Adw.AlertDialog")
+    def test_mode_click_requests_switch_without_confirmation(self, alert):
+        page = gpu.GpuPage()
+        page.gpu_supported_modes = ["Hybrid", "Integrated"]
+        page.gpu_current_mode = "Integrated"
+        page._start_gpu_switch = MagicMock()
+        page.on_request_gpu(None, "Standard")
+        page._start_gpu_switch.assert_called_once_with("Hybrid", "Standard")
+        alert.assert_not_called()
+
+    @patch("pages.gpu.Adw.AlertDialog")
+    def test_logout_prompt_matches_service_action(self, alert):
+        page = gpu.GpuPage()
+        page.gpu_backend = "supergfxctl"
+        page.gpu_mode_feedback = MagicMock()
+        page._show_gpu_restart_prompt("Standard", "Logout required to complete mode change")
+        self.assertEqual(alert.call_args.kwargs["heading"], "Log out to apply GPU mode?")
+        alert.return_value.add_response.assert_any_call("logout", "Log out now")
+        alert.return_value.set_default_response.assert_called_once_with("later")
+
+    @patch("pages.gpu.Adw.AlertDialog")
+    def test_no_session_prompt_for_completed_switch(self, alert):
+        page = gpu.GpuPage()
+        page.gpu_backend = "supergfxctl"
+        page._show_gpu_restart_prompt("Standard", "No action required")
+        alert.assert_not_called()
+
+    @patch("pages.gpu._gpu_switch_executor")
+    def test_logout_response_uses_desktop_logout(self, executor):
+        page = gpu.GpuPage()
+        dialog = MagicMock()
+        page.gpu_action_dialog = dialog
+        page.gpu_mode_feedback = MagicMock()
+        page.on_gpu_action_response(dialog, "logout")
+        executor.submit.assert_called_once_with(gpu.command, ["gnome-session-quit", "--logout", "--no-prompt"])
+
     def page(self, current="Hybrid", pending=None, backend="supergfxctl"):
         page = gpu.GpuPage()
         page.gpu_pending_mode = "Integrated"
@@ -84,11 +120,13 @@ class GpuStateTests(unittest.TestCase):
 
     @patch("pages.gpu.command")
     @patch("pages.gpu._read_supergfxctl_state")
-    def test_firmware_backend_precedes_service_when_available(self, read_service, command):
+    def test_service_state_precedes_stale_firmware_flag(self, read_service, command):
         read_service.return_value = ({"backend": "supergfxctl", "current": "Integrated"}, None)
         command.return_value = subprocess.CompletedProcess([], 0, "dgpu_disable:\n  current: [(1),0]\n", "")
         state, error = gpu.GpuPage()._read_gpu_state()
-        self.assertEqual(state["backend"], "armoury")
+        self.assertEqual(state["backend"], "supergfxctl")
+        self.assertEqual(state["current"], "Integrated")
+        command.assert_not_called()
 
     @patch("pages.gpu.command")
     @patch("pages.gpu._read_supergfxctl_state", return_value=(None, "unavailable"))

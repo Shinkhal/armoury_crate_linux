@@ -11,6 +11,8 @@ A community-built GTK4/libadwaita control center for supported ASUS laptops. It 
 - Keyboard backlight controls and supported Aura effects, with a multi-row effect picker, color presets, and the native color picker.
 - Integrated/hybrid GPU mode through `supergfxctl`.
 
+GPU switching uses the running `supergfxd` service when available, with ASUS firmware controls as a fallback. Selecting a mode requests the change directly. The app then prompts for the logout or restart required by the backend. Save your work first, or choose **Later** and complete that action from the desktop menu. **Log out now** proceeds without a second GNOME confirmation. The active mode updates after the transition completes.
+
 Telemetry is read from Linux interfaces such as `/proc`, `/sys`, hwmon, and available vendor utilities. Missing or unsupported sensors are shown as unavailable; support varies by laptop, firmware, GPU, and installed drivers.
 
 See [the monitoring and hardware support guide](docs/monitoring-and-controls.md) for metric levels, data sources, and known limitations.

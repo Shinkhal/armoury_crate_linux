@@ -62,6 +62,7 @@ class PreferencesTests(unittest.TestCase):
         self.assertEqual(self.prefs.path.read_text(), "{")
 
     @patch("preferences.urlopen")
+    @patch("preferences.BUILD", "0.4.2")
     def test_release_comparison(self, request):
         request.return_value = io.BytesIO(b'{"tag_name":"v0.12.0"}')
         self.assertIn("Update available", release_status())

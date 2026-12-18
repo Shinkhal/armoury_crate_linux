@@ -10,7 +10,7 @@ from config import PROFILE_IDS
 
 REPOSITORY = "Shinkhal/armoury_crate_linux"
 RELEASES = f"https://github.com/{REPOSITORY}/releases"
-BUILD = "0.4.2"
+BUILD = "1.0.0"
 INTERVALS = (1, 2, 4, 8, 15)
 DEFAULTS = {"Everyday": ["Balanced", 2], "Gaming": ["Performance", 3], "Focus": ["Quiet", 1]}
 

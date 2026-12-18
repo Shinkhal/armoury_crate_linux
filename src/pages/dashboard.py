@@ -327,8 +327,6 @@ class DashboardPage:
             ("Display", "display", "video-display-symbolic"),
             ("Battery Care", "battery", "battery-symbolic"),
         ):
-            button = Gtk.Button()
-            button.add_css_class("dashboard-action-button")
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, valign=Gtk.Align.CENTER)
             image = Gtk.Image.new_from_icon_name(icon)
             image.set_pixel_size(26)
@@ -336,6 +334,11 @@ class DashboardPage:
             caption = label(title, "dashboard-action-label")
             caption.set_xalign(.5)
             body.append(caption)
+            if page == "system":
+                actions.append(self.touchpad_button(body, "dashboard-action-button"))
+                continue
+            button = Gtk.Button()
+            button.add_css_class("dashboard-action-button")
             button.set_child(body)
             button.connect("clicked", self.on_dashboard_navigate, page)
             actions.append(button)

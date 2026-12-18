@@ -101,22 +101,6 @@ class DevicePage:
         page.set_margin_top(8)
         page.set_margin_bottom(12)
 
-        stats = []
-        self.live_stats = {}
-        for key, title in (("cpu_usage", "CPU LOAD"), ("gpu_usage", "GPU LOAD"),
-                           ("memory_usage", "MEMORY"), ("cpu_temperature", "CPU TEMP")):
-            block = panel()
-            block.add_css_class("monitor-stat")
-            heading = label(title, "kicker")
-            heading.set_xalign(.5)
-            block.append(heading)
-            value = label("—", "readout")
-            value.set_xalign(.5)
-            block.append(value)
-            self.live_stats[key] = value
-            stats.append(block)
-        page.append(centered_tiles(stats, 126, 10))
-
         # ── Toolbar: recording status, level, time view, record button ──
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         toolbar.add_css_class("resource-toolbar")
@@ -128,7 +112,9 @@ class DevicePage:
         self.device_recording_label = label("IDLE", "resource-paused")
         status_pill.append(self.device_recording_label)
         summary = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        summary.append(label("Performance history", "control-title"))
+        heading = label("Performance history", "control-title")
+        heading.set_wrap(False)
+        summary.append(heading)
         summary.append(Gtk.Box(hexpand=True))
         summary.append(status_pill)
 
@@ -618,7 +604,9 @@ class DevicePage:
             selected = 2
         self.device_visible_metrics = self.LEVELS[selected][1]
         for key, row in self.device_metric_rows.items():
-            row.set_visible(key in self.device_visible_metrics)
+            # Keep the former summary readings in the sidebar even at lower chart levels.
+            row.set_visible(key in self.device_visible_metrics or key in (
+                "cpu_usage", "gpu_usage", "memory_usage", "cpu_temperature"))
         if self.device_chart is not None:
             self.device_chart.queue_draw()
 
@@ -728,8 +716,6 @@ class DevicePage:
         for key, value in values.items():
             formatted = self._format_metric(key, value)
             self.device_metric_values[key].set_text(formatted)
-            if key in self.live_stats:
-                self.live_stats[key].set_text(formatted)
         if self.device_recording:
             elapsed = int(now - self.device_recording_started)
             minutes, seconds = divmod(elapsed, 60)

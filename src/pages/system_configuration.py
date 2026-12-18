@@ -54,18 +54,11 @@ class SystemConfigurationPage:
         name.set_max_width_chars(21)
         card.append(name)
         if supported:
-            source = Gio.SettingsSchemaSource.get_default()
-            schema = source.lookup("org.gnome.desktop.peripherals.touchpad", True) if source else None
-            if schema and schema.has_key("send-events"):
-                self.touchpad = Gio.Settings.new_full(schema, None, None)
-                switch = Gtk.Switch(halign=Gtk.Align.CENTER)
-                switch.set_tooltip_text(description)
-                switch.set_active(self.touchpad.get_string("send-events") != "disabled")
-                switch.set_sensitive(self.touchpad.is_writable("send-events"))
-                switch.connect("state-set", self._change_touchpad)
-                card.append(switch)
-                card.append(Gtk.Box(vexpand=True))
-                return card
+            card.remove_css_class("config-tile")
+            card.set_tooltip_text(None)
+            button = self.touchpad_button(card, "hardware-tile")
+            card.append(Gtk.Box(vexpand=True))
+            return button
         card.add_css_class("not-supported")
         reason = label("Unavailable", "disabled-label")
         reason.set_xalign(.5)
@@ -88,12 +81,57 @@ class SystemConfigurationPage:
             cell.set_property("row", i // columns)
             tile.set_size_request(side, side)
 
-    def _change_touchpad(self, switch, enabled):
-        if not self.touchpad.set_string("send-events", "enabled" if enabled else "disabled"):
-            switch.set_active(switch.get_state())
+    def touchpad_button(self, body, style):
+        if not hasattr(self, "_touchpad_buttons"):
+            self._touchpad_buttons = []
+            source = Gio.SettingsSchemaSource.get_default()
+            schema = source.lookup("org.gnome.desktop.peripherals.touchpad", True) if source else None
+            self.touchpad = None
+            if schema and schema.has_key("send-events"):
+                self.touchpad = Gio.Settings.new_full(schema, None, None)
+                for signal in ("changed", "writable-changed"):
+                    self.touchpad.connect(signal + "::send-events", self._sync_touchpad)
+
+        button = Gtk.Button()
+        button.add_css_class(style)
+        status = label("", "touchpad-state")
+        status.set_xalign(.5)
+        status.set_justify(Gtk.Justification.CENTER)
+        body.append(status)
+        button.set_child(body)
+        self._touchpad_buttons.append((button, status))
+        button.connect("clicked", self._change_touchpad)
+        button.connect("map", self._sync_touchpad)
+        self._sync_touchpad()
+        return button
+
+    def _sync_touchpad(self, *_):
+        mode = self.touchpad.get_string("send-events") if self.touchpad else None
+        state = {"enabled": "On", "disabled": "Off",
+                 "disabled-on-external-mouse": "Auto"}.get(mode, "Unavailable")
+        writable = self.touchpad is not None and self.touchpad.is_writable("send-events")
+        hint = {"enabled": "Turn touchpad off", "disabled": "Turn touchpad on",
+                "disabled-on-external-mouse": "Off with an external mouse. Click to enable unconditionally."}
+        for button, status in self._touchpad_buttons:
+            status.set_text(state)
+            button.set_sensitive(writable and mode in hint)
+            button.set_tooltip_text(hint.get(mode) if writable else "Touchpad control unavailable")
+            if mode == "enabled":
+                status.add_css_class("touchpad-on")
+            else:
+                status.remove_css_class("touchpad-on")
+
+    def _change_touchpad(self, _button):
+        settings = self.touchpad
+        if settings is None:
+            return
+        current = settings.get_string("send-events")
+        target = "disabled" if current == "enabled" else "enabled"
+        if (not settings.is_writable("send-events")
+                or not settings.set_string("send-events", target)
+                or settings.get_string("send-events") != target):
             self.toast("Could not change the touchpad setting")
-            return True
-        return False
+        self._sync_touchpad()
 
     def _settings_shortcut(self, destination, icon, title, subtitle, source):
         button = Gtk.Button()

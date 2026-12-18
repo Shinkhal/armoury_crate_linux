@@ -342,7 +342,8 @@ window .section-body entry, window .section-body dropdown > button {
     padding: 4px 9px; min-height: 30px; color: #f3f4f7;
 }
 window .section-body flowboxchild { padding: 0; }
-window .monitor-stat .kicker { color: #adb3c1; }
+window .touchpad-state { color: #c4c8d0; font-weight: 700; font-size: 13px; }
+window .touchpad-state.touchpad-on { color: #60dea2; }
 window .section-body .lighting-effects-panel { background: linear-gradient(150deg, #15151d, #0d0d11); }
 window .section-body button.lighting-effect-button:checked { border-color: #ff3a61; background: #361422; }
 window .section-body button.battery-mode-card { padding: 15px 18px; }
@@ -375,7 +376,6 @@ window .section-body button.limit-choice.battery-limit-100.active { background: 
 window .limit-choice.active .battery-mode-radio { color: white; }
 window .limit-number { font-size: 26px; font-weight: 800; }
 window .component-line { padding: 9px 3px; border-bottom: 1px solid #2a2c34; }
-window .section-body .monitor-stat { padding: 26px 6px 12px; border-radius: 8px; }
 window .config-tile {
     border: 1px solid #41454f; border-radius: 9px; padding: 8px;
     background: radial-gradient(ellipse at 50% 38%, #22252d, #101116);
@@ -414,7 +414,6 @@ window .modern-home button.dashboard-profile-name.active {
 }
 window .modern-home button.dashboard-action-button:hover,
 window .modern-home button.dashboard-profile-name:hover { border-color: #ff4965; }
-window .monitor-stat .readout { font-size: 19px; }
 """
 
 CSS = CSS.replace(b"__CHASSIS__", (Path(__file__).resolve().parent / "art" / "chassis.jpg").as_uri().encode("ascii"))

@@ -391,6 +391,29 @@ window .section-body .equipment {
     border-radius: 9px; padding: 22px;
 }
 window .section-body .suite-panel .readout { font-size: 24px; }
+window .modern-home .dashboard-module, window .modern-home .dashboard-system-strip {
+    background: repeating-linear-gradient(135deg, #000, #000 3px, #070707 3px, #070707 5px);
+    border: 1px solid #34383e; border-radius: 6px; padding: 14px;
+}
+window .modern-home .ring-percent { color: #fff; font-size: 17px; font-weight: 800; }
+window .modern-home .dashboard-toolbar dropdown > button,
+window .modern-home button.dashboard-quick-button {
+    background: #030303; color: #fff; border: 1px solid #363940; box-shadow: none;
+}
+window .modern-home .dashboard-module-title {
+    border-left: 3px solid #f03355; padding-left: 9px; color: #f5f6fa;
+}
+window .modern-home .dial-reading { font-size: 44px; font-weight: 800; color: #ffffff; }
+window .modern-home button.dashboard-profile-name,
+window .modern-home button.dashboard-action-button {
+    border: 1px solid #444752; border-radius: 6px; background: #030303;
+    padding: 10px 5px; color: #e9ecf2;
+}
+window .modern-home button.dashboard-profile-name.active {
+    border-color: #f03856; background: linear-gradient(145deg, #98142d, #440f1b); color: white;
+}
+window .modern-home button.dashboard-action-button:hover,
+window .modern-home button.dashboard-profile-name:hover { border-color: #ff4965; }
 window .monitor-stat .readout { font-size: 19px; }
 """
 

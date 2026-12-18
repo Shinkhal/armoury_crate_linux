@@ -42,6 +42,7 @@ class Preferences:
         self.pins = {p for p in pins if isinstance(p, str)} if isinstance(pins, list) else set()
         interval = data.get("interval")
         self.interval = interval if type(interval) is int and interval in INTERVALS else None
+        self.classic_dashboard = data.get("classic_dashboard") is True
         self.expanded = data.get("expanded") is True
 
     def remove(self, name):
@@ -53,7 +54,7 @@ class Preferences:
             raise OSError(f"Cannot read {self.path.name}: {self.error}")
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         data = dict(profiles=self.profiles, links=self.links, pins=sorted(self.pins),
-                    interval=self.interval, expanded=self.expanded)
+                    interval=self.interval, expanded=self.expanded, classic_dashboard=self.classic_dashboard)
         with tempfile.NamedTemporaryFile(dir=self.path.parent, mode="w", delete=False) as tmp:
             try:
                 json.dump(data, tmp)

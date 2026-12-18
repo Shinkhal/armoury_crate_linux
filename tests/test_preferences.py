@@ -16,6 +16,12 @@ class PreferencesTests(unittest.TestCase):
         self.directory = temp.name
         self.prefs = Preferences(self.directory)
 
+    def test_dashboard_choice(self):
+        self.assertFalse(self.prefs.classic_dashboard)
+        self.prefs.classic_dashboard = True
+        self.prefs.save()
+        self.assertTrue(Preferences(self.directory).classic_dashboard)
+
     def test_saved_links_and_preferences(self):
         self.prefs.profiles["Travel"] = ["Quiet", 0]
         self.prefs.links["test.desktop"] = "Travel"

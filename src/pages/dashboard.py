@@ -7,7 +7,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from config import *
 from components.widgets import *
@@ -37,7 +37,17 @@ class DashboardPage:
             logo.add_css_class("dashboard-brand-image")
             toolbar.append(logo)
         toolbar.append(Gtk.Box(hexpand=True))
+        layout = Gtk.DropDown.new_from_strings(["Modern", "Classic"])
+        layout.set_selected(int(self.prefs.classic_dashboard))
+        layout.set_tooltip_text("Dashboard layout")
+        toolbar.append(layout)
         content.append(toolbar)
+        self.modern = not self.prefs.classic_dashboard
+        self.dashboard_charging = False
+        self.motion_timer = None
+        self.fan_angle = {"cpu_fan": 0., "gpu_fan": 0.}
+        self.charge_phase = 0.
+        self.home_content = content
 
         system_strip = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         system_strip.add_css_class("dashboard-system-strip")
@@ -74,7 +84,12 @@ class DashboardPage:
             if index < len(system_details) - 1:
                 system_details_row.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         system_strip.append(system_details_row)
-        content.append(system_strip)
+        header = Gtk.Box(spacing=10)
+        laptop = hardware_art("laptop", 116, "computer-symbolic")
+        header.append(laptop)
+        system_strip.set_hexpand(True)
+        header.append(system_strip)
+        content.append(header)
 
         main_grid = Gtk.Grid(column_spacing=9, row_spacing=9)
         main_grid.set_column_homogeneous(True)
@@ -91,10 +106,17 @@ class DashboardPage:
         self.cpu_gauge.set_content_height(280)
         self.cpu_gauge.add_css_class("dashboard-cpu-gauge")
         self.cpu_gauge.set_draw_func(self.draw_dashboard_gauge)
-        left_panel.append(self.cpu_gauge)
+        dial = Gtk.Overlay()
+        dial.set_child(self.cpu_gauge)
+        left_panel.append(dial)
+        temperature = label("", "dial-reading")
+        temperature.set_halign(Gtk.Align.CENTER)
+        temperature.set_valign(Gtk.Align.CENTER)
+        dial.add_overlay(temperature)
         self.dashboard_gauge_value = label("— °C", "dashboard-gauge-value")
         self.dashboard_gauge_value.set_halign(Gtk.Align.CENTER)
         left_panel.append(self.dashboard_gauge_value)
+        self.dashboard_gauge_value.bind_property("label", temperature, "label", GObject.BindingFlags.SYNC_CREATE)
         cpu_usage_row, self.dashboard_cpu_usage, self.dashboard_cpu_usage_bar = self.dashboard_meter("CPU Usage", "cpu_usage_card", "#35a8ff")
         gpu_usage_row, self.dashboard_gpu_usage, self.dashboard_gpu_usage_bar = self.dashboard_meter("GPU Usage", "gpu_usage_card", "#f04483")
         left_panel.append(cpu_usage_row)
@@ -112,6 +134,8 @@ class DashboardPage:
         profile_spacer = Gtk.Box(vexpand=True)
         profile_spacer.set_vexpand(True)
         left_panel.append(profile_spacer)
+        heading = label("Operating Mode", "dashboard-module-title")
+        left_panel.append(heading)
         left_panel.append(profile_row)
         main_grid.attach(left_panel, 0, 0, 3, 1)
 
@@ -213,6 +237,8 @@ class DashboardPage:
         gpu_icon = asus_image("ic_gpu.svg", "video-display-symbolic", 42)
         if gpu_icon is not None:
             gpu_mode_center.append(gpu_icon)
+        gpu_art = hardware_art("gpu", 104, "video-display-symbolic")
+        gpu_mode_center.append(gpu_art)
         gpu_mode_copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         gpu_mode_copy.set_valign(Gtk.Align.CENTER)
         self.dashboard_gpu_mode_value = label("Unavailable", "dashboard-value-large")
@@ -232,6 +258,7 @@ class DashboardPage:
         self.dashboard_resource_values = {}
         self.dashboard_resource_details = {}
         self.dashboard_resource_meters = {}
+        ring_labels = {}
         resource_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         resource_row.add_css_class("dashboard-resource-row")
         resource_row.set_hexpand(True)
@@ -251,7 +278,10 @@ class DashboardPage:
             meter.add_css_class("dashboard-resource-meter")
             meter.set_draw_func(self.draw_resource_meter, (key, color))
             meter.set_halign(Gtk.Align.CENTER)
-            section.append(meter)
+            ring = Gtk.Overlay()
+            ring.set_child(meter)
+            ring.set_halign(Gtk.Align.CENTER)
+            section.append(ring)
             copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             copy.set_halign(Gtk.Align.CENTER)
             title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
@@ -266,6 +296,13 @@ class DashboardPage:
             value.set_xalign(.5)
             value.set_halign(Gtk.Align.CENTER)
             copy.append(value)
+            center = label("", "ring-percent")
+            center.set_halign(Gtk.Align.CENTER)
+            center.set_valign(Gtk.Align.CENTER)
+            center.set_wrap(False)
+            value.bind_property("label", center, "label", GObject.BindingFlags.SYNC_CREATE)
+            ring.add_overlay(center)
+            ring_labels[key] = center
             detail = label("— / — GB", "dashboard-tiny")
             detail.set_wrap(False)
             detail.set_ellipsize(2)
@@ -281,7 +318,83 @@ class DashboardPage:
         memory_storage.set_hexpand(True)
         self.add_dashboard_tile(cards, "memory_storage", memory_storage)
 
-        self.arrange_dashboard_tiles(cards)
+        quick = self.dashboard_panel("Quick Controls")
+        actions = Gtk.Box(spacing=10, homogeneous=True, vexpand=True)
+        for title, page, icon in (
+            ("Touchpad", "system", "input-touchpad-symbolic"),
+            ("Microphone", "audio", "audio-input-microphone-symbolic"),
+            ("Aura Sync", "lighting", "preferences-desktop-display-symbolic"),
+            ("Display", "display", "video-display-symbolic"),
+            ("Battery Care", "battery", "battery-symbolic"),
+        ):
+            button = Gtk.Button()
+            button.add_css_class("dashboard-action-button")
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, valign=Gtk.Align.CENTER)
+            image = Gtk.Image.new_from_icon_name(icon)
+            image.set_pixel_size(26)
+            body.append(image)
+            caption = label(title, "dashboard-action-label")
+            caption.set_xalign(.5)
+            body.append(caption)
+            button.set_child(body)
+            button.connect("clicked", self.on_dashboard_navigate, page)
+            actions.append(button)
+        quick.append(actions)
+        self.add_dashboard_tile(cards, "quick", quick)
+        classic_order = self.dashboard_tile_order
+
+        def render_layout():
+            modern = self.modern
+            if modern:
+                content.add_css_class("modern-home")
+            else:
+                content.remove_css_class("modern-home")
+            for widget in (laptop, temperature, heading, gpu_art):
+                widget.set_visible(modern)
+            if gpu_icon is not None:
+                gpu_icon.set_visible(not modern)
+            profile_icons = {"Quiet": "audio-volume-low-symbolic",
+                             "Balanced": "power-profile-balanced-symbolic",
+                             "Performance": "power-profile-performance-symbolic"}
+            for name, button in self.dashboard_profile_values.items():
+                if modern:
+                    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+                    icon = Gtk.Image.new_from_icon_name(profile_icons.get(name, "system-run-symbolic"))
+                    icon.set_pixel_size(22)
+                    body.append(icon)
+                    body.append(Gtk.Label(label=name))
+                    button.set_child(body)
+                else:
+                    button.set_label(name)
+            self.dashboard_gauge_value.set_visible(not modern)
+            left_panel.get_first_child().set_text("CPU Temperature" if modern else "CPU")
+            self.dashboard_battery_icon.set_content_height(58 if modern else 38)
+            for key, center in ring_labels.items():
+                center.set_visible(modern)
+                self.dashboard_resource_values[key].set_visible(not modern)
+                size = 118 if modern else 72
+                self.dashboard_resource_meters[key].set_size_request(size, size)
+            for fan in self.dashboard_fan_gauges.values():
+                side = 122 if modern else 72
+                fan.set_size_request(side, side)
+            cards.set_row_homogeneous(not modern)
+            self.dashboard_tile_order = (["cpu_stats", "gpu_stats", "fans", "battery",
+                                          "gpu_mode", "memory_storage", "quick"]
+                                         if modern else classic_order)
+            self.arrange_dashboard_tiles(cards)
+            content.queue_draw()
+            self.sync_dashboard_motion()
+
+        def choose_layout(selector, *_):
+            self.prefs.classic_dashboard = selector.get_selected() == 1
+            self.modern = not self.prefs.classic_dashboard
+            render_layout()
+            self.save_preferences()
+
+        render_layout()
+        layout.connect("notify::selected", choose_layout)
+        content.connect("map", self.sync_dashboard_motion)
+        content.connect("unmap", self.stop_dashboard_motion)
 
         main_grid.attach(cards, 3, 0, 7, 1)
         content.append(main_grid)
@@ -299,7 +412,7 @@ class DashboardPage:
         for position, key in enumerate(self.dashboard_tile_order):
             tile = self.dashboard_tile_widgets.get(key)
             if tile is not None:
-                grid.attach(tile, position % 3, position // 3, 1, 1)
+                grid.attach(tile, position % 3, position // 3, 3 if key == "quick" else 1, 1)
 
     def dashboard_panel(self, title):
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -351,11 +464,15 @@ class DashboardPage:
         context.set_source_rgba(.20, .28, .35, .85)
         context.arc(center_x, center_y, radius, 0, math.tau)
         context.stroke()
-        context.set_line_width(3.5)
+        context.set_line_width(7 if self.modern and key in ("ram", "storage") else 3.5)
         context.set_source_rgba(red, green, blue, .98)
         context.arc(center_x, center_y, radius, start_angle, start_angle + math.tau * fraction)
         context.stroke()
 
+        if self.modern:
+            if key in self.fan_angle:
+                self.draw_rotor(context, center_x, center_y, radius, self.fan_angle[key])
+            return
         for tick in range(40):
             angle = start_angle + math.tau * tick / 40
             major = tick % 5 == 0
@@ -458,6 +575,20 @@ class DashboardPage:
             colour = (.96, .65, .18)
         else:
             colour = (.20, .82, .55)
+        if self.modern:
+            if level > 50:
+                colour = (.1, .87, .89)
+            for i in range(10):
+                step = (body_width - 6) / 10
+                context.set_source_rgba(*colour, .13)
+                context.rectangle(x + 4 + step*i, y + 4, step - 3, body_height - 8)
+                context.fill()
+                amount = max(0, min(1, fill * 10 - i))
+                glow = .74 + .23 * math.cos(self.charge_phase - i * .6) if self.dashboard_charging else .9
+                context.set_source_rgba(*colour, glow)
+                context.rectangle(x + 4 + step*i, y + 4, (step - 3)*amount, body_height - 8)
+                context.fill()
+            return
         context.set_source_rgba(*colour, .95)
         context.rectangle(x + 3, y + 3, max(2, (body_width - 6) * fill), body_height - 6)
         context.fill()
@@ -500,6 +631,30 @@ class DashboardPage:
         sweep = math.radians(270)
         end_angle = start_angle + sweep
 
+        if self.modern:
+            context.save()
+            context.translate(center_x, center_y)
+            context.scale(radius, radius)
+            context.set_line_cap(1)
+            context.set_source_rgb(.2, .21, .25)
+            context.set_line_width(.105)
+            context.arc(0, 0, .90, start_angle, end_angle)
+            context.stroke()
+            for stroke, opacity in ((.21, .06), (.15, .14), (.105, 1), (.018, .6)):
+                context.set_source_rgba(1, .16 if stroke > .02 else .65, .3, opacity)
+                context.set_line_width(stroke)
+                context.arc(0, 0, .90, start_angle, start_angle + sweep * value / 100)
+                context.stroke()
+            for i in range(51):
+                angle = start_angle + sweep*i/50
+                context.set_source_rgba(.94, .95, 1, .9 if i % 5 == 0 else .45)
+                context.set_line_width(.012)
+                r = .70 if i % 5 == 0 else .755
+                context.move_to(r*math.cos(angle), r*math.sin(angle))
+                context.line_to(.79*math.cos(angle), .79*math.sin(angle))
+                context.stroke()
+            context.restore()
+            return
         context.set_source_rgba(0.01, 0.025, 0.04, 0.7)
         context.arc(center_x, center_y, radius * 1.04, 0, math.tau)
         context.fill()
@@ -552,8 +707,86 @@ class DashboardPage:
         context.show_text("CPU")
 
     def on_dashboard_navigate(self, _button, page):
-        if page in ("gpu", "lighting"):
+        if page == "system":
+            self.nav_buttons["system"].set_active(True)
+            self._on_tab_clicked(None, "system")
+        elif page in ("gpu", "lighting"):
             self.nav_buttons["system"].set_active(True)
             self._on_tab_clicked(self.system_config_tabs[page], page)
         else:
             self.nav_buttons[page].set_active(True)
+
+    def stop_dashboard_motion(self, *_):
+        if self.motion_timer is not None:
+            GLib.source_remove(self.motion_timer)
+            self.motion_timer = None
+
+    def dashboard_in_motion(self):
+        return (self.modern and self.home_content.get_mapped()
+                and self.home_content.get_settings().get_property("gtk-enable-animations")
+                and (self.dashboard_charging or any(self.dashboard_resource_usage[k] for k in self.fan_angle)))
+
+    def sync_dashboard_motion(self, *_):
+        if not self.dashboard_in_motion():
+            self.stop_dashboard_motion()
+        elif self.motion_timer is None:
+            self.motion_stamp = GLib.get_monotonic_time()
+            self.motion_timer = GLib.timeout_add(40, self.advance_dashboard)
+
+    def advance_dashboard(self):
+        if not self.dashboard_in_motion():
+            self.motion_timer = None
+            return False
+        now = GLib.get_monotonic_time()
+        elapsed = min(.08, (now - self.motion_stamp) / 1_000_000)
+        self.motion_stamp = now
+        for key in self.fan_angle:
+            speed = self.dashboard_resource_usage[key]
+            if speed:
+                self.fan_angle[key] = (self.fan_angle[key] + elapsed * speed * 3.6) % math.tau
+                self.dashboard_fan_gauges[key].queue_draw()
+        if self.dashboard_charging:
+            self.charge_phase = (self.charge_phase + elapsed * 3) % math.tau
+            self.dashboard_battery_icon.queue_draw()
+        return True
+
+    @staticmethod
+    def draw_rotor(cr, x, y, radius, angle):
+        cr.save()
+        cr.translate(x, y)
+        cr.scale(radius, radius)
+        # A fixed shroud surrounds a swept-blade laptop blower.
+        cr.set_line_width(.026)
+        cr.arc(0, 0, .93, 0, math.tau)
+        cr.set_source_rgb(.35, .38, .42)
+        cr.stroke()
+        cr.rotate(angle)
+        for _ in range(23):
+            cr.move_to(.31, -.04)
+            cr.curve_to(.55, -.07, .73, -.24, .82, -.36)
+            cr.line_to(.86, -.24)
+            cr.curve_to(.75, -.12, .57, .02, .31, .02)
+            cr.close_path()
+            cr.set_source_rgb(.22, .25, .30)
+            cr.fill()
+            cr.move_to(.34, -.04)
+            cr.curve_to(.55, -.07, .73, -.24, .82, -.36)
+            cr.set_line_width(.018)
+            cr.set_source_rgb(.63, .66, .72)
+            cr.stroke()
+            cr.rotate(math.tau / 23)
+        cr.arc(0, 0, .36, 0, math.tau)
+        cr.set_source_rgb(.065, .07, .08)
+        cr.fill_preserve()
+        cr.set_source_rgb(.45, .47, .52)
+        cr.stroke()
+        cr.arc(0, 0, .29, 0, math.tau)
+        cr.set_source_rgb(.015, .015, .02)
+        cr.fill()
+        cr.set_source_rgb(.98, .12, .24)
+        cr.set_line_width(.055)
+        for offset in (-.07, .05):
+            cr.move_to(offset - .05, .11)
+            cr.line_to(offset + .05, -.11)
+            cr.stroke()
+        cr.restore()

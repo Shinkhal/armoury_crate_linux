@@ -378,6 +378,7 @@ class ArmouryWindow(
         battery_level, battery_status, battery_eta = read_battery_state()
         battery_label = f"{battery_level}% · {battery_status}" if battery_level is not None else "Unavailable"
         self.dashboard_battery_value.set_text(battery_label)
+        self.dashboard_charging = battery_status == "Charging"
         self.dashboard_battery_level = battery_level
         self.dashboard_battery_icon.queue_draw()
         if battery_status == "Full":
@@ -390,6 +391,7 @@ class ArmouryWindow(
             suffix = "to full" if battery_status == "Charging" else "remaining"
             estimate_label = f"Estimated {duration} {suffix}"
         self.dashboard_battery_eta.set_text(estimate_label)
+        self.sync_dashboard_motion()
 
     def _refresh_battery(self):
         level, status, _ = read_battery_state()

@@ -1,7 +1,7 @@
 """Desktop launchers and locally saved operating-mode presets."""
 from gi.repository import Gio, GLib, Gtk
 
-from components.widgets import label, screen, action, panel, clear_children
+from components.widgets import label, screen, action, panel, clear_children, hardware_art
 from config import PROFILE_IDS
 from hardware.asus import command
 
@@ -36,6 +36,8 @@ class LibraryPages:
         box.append(tools)
         self.library_message = label("", "section-copy")
         box.append(self.library_message)
+        self.library_art = hardware_art("controller", 172, "applications-games-symbolic")
+        box.append(self.library_art)
         self.games = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                  column_spacing=8, row_spacing=8, min_children_per_line=1,
                                  max_children_per_line=5, valign=Gtk.Align.START)
@@ -70,6 +72,7 @@ class LibraryPages:
                    if (group == 1 or app.get_id() in pins or (group == 0 and game))
                    and query in app.get_display_name().casefold()]
         clear_children(self.games)
+        self.library_art.set_visible(not matches)
         self.more_apps.set_visible(len(matches) > limit)
         self.library_message.set_text(
             f"{len(matches)} available  ·  Profiles apply when launched here and stay active until changed."

@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from config import DEVICE_MONITOR_REFRESH_SECONDS
-from components.widgets import label, section_header, panel
+from components.widgets import label, section_header, panel, centered_tiles, hardware_art
 from hardware.asus import fan_hwmon, fan_read, rpm
 from hardware.system import (
     cpu_freq_ghz, cpu_max_freq_ghz, cpu_model, cpu_topology, cpu_usage_percent,
@@ -101,18 +101,21 @@ class DevicePage:
         page.set_margin_top(8)
         page.set_margin_bottom(12)
 
-        stats = Gtk.Box(spacing=10, homogeneous=True)
+        stats = []
         self.live_stats = {}
         for key, title in (("cpu_usage", "CPU LOAD"), ("gpu_usage", "GPU LOAD"),
                            ("memory_usage", "MEMORY"), ("cpu_temperature", "CPU TEMP")):
             block = panel()
             block.add_css_class("monitor-stat")
-            block.append(label(title, "kicker"))
+            heading = label(title, "kicker")
+            heading.set_xalign(.5)
+            block.append(heading)
             value = label("—", "readout")
+            value.set_xalign(.5)
             block.append(value)
             self.live_stats[key] = value
             stats.append(block)
-        page.append(stats)
+        page.append(centered_tiles(stats, 126, 10))
 
         # ── Toolbar: recording status, level, time view, record button ──
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -253,50 +256,36 @@ class DevicePage:
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         page.set_margin_top(14)
         page.set_margin_bottom(18)
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        header_copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        header_copy.append(label("HARDWARE", "eyebrow"))
-        header_copy.append(label("Device Details", "monitor-panel-title"))
-        header_copy.append(label("Detected hardware, live readings, and storage health.", "device-resource-detail"))
-        header.append(header_copy)
-        header.append(Gtk.Box(hexpand=True))
-        self.device_details_updated = label("SMART cached", "device-resource-detail")
-        self.device_details_updated.set_single_line_mode(True)
-        self.device_details_updated.set_ellipsize(3)
-        self.device_details_updated.set_tooltip_text("SMART data is saved on this device and stays cached until you request a refresh.")
-        header.append(self.device_details_updated)
-        self.device_smart_refresh_button = Gtk.Button(label="Refresh SMART")
-        self.device_smart_refresh_button.add_css_class("resource-record-button")
-        self.device_smart_refresh_button.connect("clicked", self.on_device_smart_refresh_clicked)
-        header.append(self.device_smart_refresh_button)
-        page.append(header)
-
-        overview = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
-        overview.add_css_class("device-details-overview")
-        overview.append(self._device_icon("computer-symbolic", "computer", 34))
-        overview_copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        overview_copy.set_hexpand(True)
-        overview_copy.append(label("HARDWARE OVERVIEW", "eyebrow"))
-        overview_copy.append(label(cpu_model(), "device-details-overview-title"))
-        overview_copy.append(label("Live values are read from the kernel, firmware, and available drivers.", "device-details-overview-copy"))
-        overview.append(overview_copy)
-        overview_status = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        overview_status.set_halign(Gtk.Align.END)
-        overview_status.append(label("DEVICE STATUS", "device-details-overview-label"))
-        overview_status.append(label("LOCAL", "device-details-overview-status"))
-        overview.append(overview_status)
-        page.append(overview)
-
-        grid = Gtk.Grid(column_spacing=16, row_spacing=16)
-        grid.set_column_homogeneous(True)
+        page.set_halign(Gtk.Align.CENTER)
+        self.detail_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE,
+                                      transition_duration=130)
+        self.detail_stack.set_vhomogeneous(False)
+        selectors = []
+        for key, title, icon in (("cpu", "Processor", "cpu-symbolic"),
+                                 ("memory", "Memory", "memory-symbolic"),
+                                 ("gpu", "Graphics", "video-display-symbolic"),
+                                 ("storage", "Storage", "drive-harddisk-symbolic")):
+            button = Gtk.ToggleButton()
+            if selectors:
+                button.set_group(selectors[0])
+            button.add_css_class("hardware-tile")
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, valign=Gtk.Align.CENTER)
+            body.append(hardware_art(key, 88, icon))
+            caption = label(title, "control-title")
+            caption.set_xalign(.5)
+            body.append(caption)
+            button.set_child(body)
+            button.connect("toggled", self._show_component, key)
+            selectors.append(button)
+        page.append(centered_tiles(selectors, 144, 12))
         self.device_detail_values = {}
         self.device_detail_rows = {}
         self.device_detail_cards = {}
-        for index, (key, title, row_names) in enumerate((
+        for key, title, row_names in (
             ("cpu", "PROCESSOR", ("Model", "Physical cores", "Logical threads", "Current frequency", "Max frequency", "Boost", "Usage", "Temperature")),
             ("memory", "MEMORY", ("Total (OS)", "In use", "Available", "Usage", "Swap used", "Swap total")),
             ("gpu", "GRAPHICS", ("Discrete GPU", "Integrated GPU", "Active GPU", "Usage", "Frequency", "Temperature", "VRAM used", "VRAM total", "Power", "Integrated GPU load", "Integrated GPU clock", "Integrated GPU memory", "Integrated GPU temp")),
-        )):
+        ):
             icon_name = {"cpu": "cpu-symbolic", "memory": "memory-symbolic", "gpu": "video-display-symbolic"}[key]
             wide = key == "gpu"
             card, values, rows = self._device_detail_card(title, row_names, icon_name, wide=wide)
@@ -304,14 +293,16 @@ class DevicePage:
             self.device_detail_cards[key] = card
             self.device_detail_values[key] = values
             self.device_detail_rows[key] = rows
-            if key in ("cpu", "memory"):
-                grid.attach(card, index, 0, 1, 1)
-            else:
-                grid.attach(card, 0, 1, 2, 1)
+            self.detail_stack.add_named(card, key)
         storage_card, self.device_storage_box = self._device_storage_card()
-        grid.attach(storage_card, 0, 2, 2, 1)
-        page.append(grid)
+        self.detail_stack.add_named(storage_card, "storage")
+        page.append(self.detail_stack)
+        selectors[0].set_active(True)
         return page
+
+    def _show_component(self, button, key):
+        if button.get_active():
+            self.detail_stack.set_visible_child_name(key)
 
     def _device_detail_card(self, title, names, icon_name, wide=False):
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -330,6 +321,7 @@ class DevicePage:
         columns = 2 if wide else 1
         for index, name in enumerate(names):
             field = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            field.add_css_class("component-line")
             key_label = label(name, "device-detail-name")
             key_label.set_hexpand(True)
             field.append(key_label)
@@ -356,7 +348,15 @@ class DevicePage:
         card.add_css_class("device-details-storage")
         heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
         heading.append(self._device_icon("drive-harddisk-symbolic", "drive-harddisk", 17))
-        heading.append(label("STORAGE DEVICES", "resource-metrics-heading"))
+        heading.append(label("STORAGE", "resource-metrics-heading"))
+        self.device_details_updated = label("SMART cached", "device-resource-detail")
+        self.device_details_updated.set_hexpand(True)
+        self.device_details_updated.set_xalign(1)
+        heading.append(self.device_details_updated)
+        self.device_smart_refresh_button = Gtk.Button(label="Refresh SMART")
+        self.device_smart_refresh_button.add_css_class("suite-action")
+        self.device_smart_refresh_button.connect("clicked", self.on_device_smart_refresh_clicked)
+        heading.append(self.device_smart_refresh_button)
         card.append(heading)
         devices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         card.append(devices)

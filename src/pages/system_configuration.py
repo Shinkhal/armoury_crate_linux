@@ -6,14 +6,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Gio, GObject, Gtk
 
-from components.widgets import adaptive_pair, label, section_header
+from components.widgets import hardware_art, label, section_header
 
 
 class SystemConfigurationPage:
     _CARDS = (
-        ("Win Key", "keyboard-windows-symbolic", "Windows key behavior", False),
+        ("Win Key", "input-keyboard-symbolic", "Windows key behavior", False),
         ("ROG Key", "starred-symbolic", "Dedicated hardware key", False),
-        ("Normal Function key", "keyboard-symbolic", "F1–F12 keys use their normal function", False),
+        ("Normal Function key", "input-keyboard-symbolic", "F1–F12 keys use their normal function", False),
         ("Touch Pad", "input-touchpad-symbolic", "Enable or disable the touchpad", True),
         ("Boot Up Sound", "audio-speakers-symbolic", "Startup sound", False),
         ("Modern Standby Assistant", "weather-clear-night-symbolic", "Suspend and battery behavior", False),
@@ -41,31 +41,52 @@ class SystemConfigurationPage:
                 button.add_css_class("selected")
 
     def _config_card(self, title, icon_name, description, supported):
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        row.add_css_class("control-row")
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("config-tile")
+        card.set_tooltip_text(description)
+        card.append(Gtk.Box(vexpand=True))
         icon = Gtk.Image.new_from_icon_name(icon_name)
-        icon.set_pixel_size(22)
-        row.append(icon)
-        copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
-        copy.append(label(title, "control-title"))
-        copy.append(label(description, "section-copy"))
-        row.append(copy)
+        icon.set_pixel_size(46 if supported else 32)
+        card.append(icon)
+        name = label(title, "control-title")
+        name.set_xalign(.5)
+        name.set_justify(Gtk.Justification.CENTER)
+        name.set_max_width_chars(21)
+        card.append(name)
         if supported:
             source = Gio.SettingsSchemaSource.get_default()
             schema = source.lookup("org.gnome.desktop.peripherals.touchpad", True) if source else None
             if schema and schema.has_key("send-events"):
                 self.touchpad = Gio.Settings.new_full(schema, None, None)
-                switch = Gtk.Switch(valign=Gtk.Align.CENTER)
-                switch.set_tooltip_text("Enable or disable the touchpad")
+                switch = Gtk.Switch(halign=Gtk.Align.CENTER)
+                switch.set_tooltip_text(description)
                 switch.set_active(self.touchpad.get_string("send-events") != "disabled")
                 switch.set_sensitive(self.touchpad.is_writable("send-events"))
                 switch.connect("state-set", self._change_touchpad)
-                row.append(switch)
-                row.add_css_class("input-control")
-                return row
-        row.add_css_class("inactive-control")
-        row.append(label("Unavailable", "section-copy"))
-        return row
+                card.append(switch)
+                card.append(Gtk.Box(vexpand=True))
+                return card
+        card.add_css_class("not-supported")
+        reason = label("Unavailable", "disabled-label")
+        reason.set_xalign(.5)
+        card.append(reason)
+        card.set_tooltip_text(description + " · No supported control in this Linux build.")
+        card.append(Gtk.Box(vexpand=True))
+        return card
+
+    def _layout_controls(self, adjustment, *_):
+        width = adjustment.get_page_size()
+        columns = 6 if width >= 1400 else 4 if width >= 920 else 3 if width >= 700 else 2
+        side = max(176, min(226, int((width - 64 - 16 * (columns - 1)) / columns)))
+        if (columns, side) == getattr(self, "_tile_layout", None):
+            return
+        self._tile_layout = columns, side
+        manager = self.controls_grid.get_layout_manager()
+        for i, tile in enumerate(self.control_tiles):
+            cell = manager.get_layout_child(tile)
+            cell.set_property("column", i % columns)
+            cell.set_property("row", i // columns)
+            tile.set_size_request(side, side)
 
     def _change_touchpad(self, switch, enabled):
         if not self.touchpad.set_string("send-events", "enabled" if enabled else "disabled"):
@@ -78,20 +99,17 @@ class SystemConfigurationPage:
         button = Gtk.Button()
         button.add_css_class("control-button")
         button.add_css_class("shortcut-" + destination)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
-        heading = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        glyph = Gtk.Image.new_from_icon_name(icon)
-        glyph.set_pixel_size(24)
-        heading.append(glyph)
-        heading.append(label(title, "control-title"))
-        heading.append(Gtk.Box(hexpand=True))
-        heading.append(Gtk.Image.new_from_icon_name("go-next-symbolic"))
-        box.add_css_class("shortcut-copy")
-        box.append(heading)
-        box.append(label(subtitle, "section-copy"))
-        value = label("", "shortcut-value")
+        button.set_tooltip_text(subtitle)
+        button.add_css_class("hardware-tile")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
+        box.append(hardware_art("gpu" if destination == "gpu" else "keyboard", 112, icon))
+        for caption, style in ((title, "control-title"), ("", "shortcut-value")):
+            value = label(caption, style)
+            value.set_xalign(.5)
+            value.set_justify(Gtk.Justification.CENTER)
+            value.set_max_width_chars(23)
+            box.append(value)
         source.bind_property("label", value, "label", GObject.BindingFlags.SYNC_CREATE)
-        box.append(value)
         button.set_child(box)
         button.connect("clicked", self._on_tab_clicked, destination)
         return button
@@ -123,20 +141,36 @@ class SystemConfigurationPage:
                                                 "Choose a GPU mode for your workload.", self.gpu_current_badge)
         lighting_link = self._settings_shortcut("lighting", "input-keyboard-symbolic", "Keyboard",
                                                 "Set Aura effects, colours and brightness.", self.selected_effect_title)
-        graphics_link.set_hexpand(True)
-        lighting_link.set_hexpand(True)
-        controls.append(adaptive_pair(outer, graphics_link, lighting_link, 620))
-        controls.append(label("Input devices", "control-title"))
-        unavailable = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        for card in self._CARDS:
-            target = controls if card[-1] else unavailable
-            target.append(self._config_card(*card))
-        unavailable.append(self._config_card("Slash Lighting", "display-brightness-symbolic",
-                                             "No Slash light bar control is available.", False))
-        details = Gtk.Expander(label="Unavailable controls")
-        details.add_css_class("unavailable-controls")
-        details.set_child(unavailable)
-        controls.append(details)
+        controls.set_halign(Gtk.Align.CENTER)
+        controls.set_valign(Gtk.Align.CENTER)
+        controls.set_margin_top(24)
+        controls.set_margin_bottom(24)
+        self.system_config_stack.set_vexpand(True)
+        battery = Gtk.Button()
+        battery.add_css_class("hardware-tile")
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, valign=Gtk.Align.CENTER)
+        icon = Gtk.Image.new_from_icon_name("battery-good-symbolic")
+        icon.set_pixel_size(48)
+        body.append(icon)
+        for text, style in (("Battery Care", "control-title"), ("Charge limits", "section-copy")):
+            caption = label(text, style)
+            caption.set_xalign(.5)
+            body.append(caption)
+        battery.set_child(body)
+        battery.connect("clicked", lambda *_: self.nav_buttons["battery"].set_active(True))
+        self.control_tiles = [graphics_link, lighting_link, battery]
+        for card in sorted(self._CARDS, key=lambda item: not item[-1]):
+            self.control_tiles.append(self._config_card(*card))
+        self.control_tiles.append(self._config_card("Slash Lighting", "display-brightness-symbolic",
+                                                     "Slash light bar", False))
+        self.controls_grid = Gtk.Grid(column_spacing=16, row_spacing=16,
+                                      column_homogeneous=True, row_homogeneous=True)
+        for i, tile in enumerate(self.control_tiles):
+            self.controls_grid.attach(tile, i % 4, i // 4, 1, 1)
+        controls.append(self.controls_grid)
+        adjustment = outer.get_hadjustment()
+        adjustment.connect("notify::page-size", self._layout_controls)
+        self._layout_controls(adjustment)
         self.system_config_stack.add_named(controls, "system")
         self.system_config_stack.add_named(gpu, "gpu")
         self.system_config_stack.add_named(lighting, "lighting")

@@ -6,6 +6,8 @@ import shutil
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from components.widgets import action, clear_children, label, panel, screen
+from components.widgets import hardware_art, adaptive_pair, workspace
+from hardware.displays import read_mutter, display_name, rate_text
 from config import TELEMETRY_REFRESH_SECONDS
 from hardware.asus import command
 from preferences import BUILD, INTERVALS, RELEASES, release_status
@@ -15,7 +17,8 @@ def row(title, detail, control):
     group = Gtk.Box(spacing=14)
     copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
     copy.append(label(title, "control-title"))
-    copy.append(label(detail, "section-copy"))
+    if detail:
+        copy.append(label(detail, "section-copy"))
     group.append(copy)
     control.set_valign(Gtk.Align.CENTER)
     group.append(control)
@@ -23,8 +26,12 @@ def row(title, detail, control):
     return group
 
 
-def sound_state():
-    result = command(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=3)
+OUTPUT = "@DEFAULT_AUDIO_SINK@"
+INPUT = "@DEFAULT_AUDIO_SOURCE@"
+
+
+def sound_state(target=OUTPUT):
+    result = command(["wpctl", "get-volume", target], timeout=3)
     match = re.search(r"Volume:\s*([0-9]+(?:\.[0-9]+)?)", result.stdout or "")
     if result.returncode or not match:
         return None
@@ -62,84 +69,151 @@ class Utilities:
     def build_display(self):
         outer, box = screen("video-display-symbolic", "Display Settings",
                             "Connected monitors, desktop scaling and colour management.")
-        self.monitors = panel()
-        box.append(self.monitors)
+        self.monitors = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.display_rows = []
+        self.display_width = outer.get_hadjustment()
+        self.display_width.connect("notify::page-size", self.layout_displays)
+        box.append(workspace(self.monitors))
         tools = panel()
-        tools.append(row("Resolution and refresh rate", "Choose a display mode in desktop settings.",
-                         action("Displays", self.open_panel, "display")))
-        tools.append(row("Colour profiles", "Manage ICC profiles for compatible displays.",
-                         action("Colour settings", self.open_panel, "color")))
-        box.append(tools)
+        buttons = Gtk.Box(spacing=10)
+        buttons.append(action("Rescan", self.refresh_displays))
+        buttons.append(action("Colour profiles", self.open_panel, "color"))
+        buttons.append(action("Display settings", self.open_panel, "display", primary=True))
+        tools.append(row("Desktop controls", "Arrange monitors, change modes or manage colour.", buttons))
+        box.append(workspace(tools))
         return outer
 
-    def refresh_displays(self):
+    def layout_displays(self, adjustment, *_):
+        wide = adjustment.get_page_size() >= 850
+        for pair in self.display_rows:
+            pair.set_orientation(Gtk.Orientation.HORIZONTAL if wide else Gtk.Orientation.VERTICAL)
+
+    def refresh_displays(self, *_):
+        # GDK runs on GTK. Mutter supplies the actual mode and fractional scale.
+        self.jobs.submit("display modes", read_mutter, self.show_displays)
+
+    def show_displays(self, outputs):
         clear_children(self.monitors)
-        displays = Gdk.Display.get_default().get_monitors()
-        for i in range(displays.get_n_items()):
-            item = displays.get_item(i)
-            bounds = item.get_geometry()
-            hz = item.get_refresh_rate() / 1000
-            rate = f"{hz:g} Hz" if hz else "Rate unavailable"
-            name = item.get_model() or f"Display {i + 1}"
-            detail = f"{bounds.width} × {bounds.height} logical pixels   /   GTK scale {item.get_scale_factor()}×"
-            self.monitors.append(row(name, detail, label(rate, "readout")))
-        if not displays.get_n_items():
-            self.monitors.append(label("No displays reported by GTK.", "section-copy"))
+        if not outputs:
+            displays = Gdk.Display.get_default().get_monitors()
+            for i in range(displays.get_n_items()):
+                item = displays.get_item(i)
+                bounds = item.get_geometry()
+                port = item.get_connector() or ""
+                outputs.append(dict(name=display_name(port, item.get_model(), i + 1),
+                                    connector=port, primary=False, width=bounds.width,
+                                    height=bounds.height, hz=item.get_refresh_rate() / 1000,
+                                    scale=item.get_scale_factor(), physical=False))
+        if not outputs:
+            self.monitors.append(label("No active displays reported.", "section-copy"))
+        self.display_rows.clear()
+        for output in outputs:
+            pair = Gtk.Box(spacing=14)
+            pair.set_homogeneous(True)
+            visual = panel()
+            visual.add_css_class("equipment")
+            port = output["connector"] or "Display"
+            visual.append(label(port + ("  ·  PRIMARY" if output["primary"] else ""), "kicker"))
+            visual.append(hardware_art("monitor", 308, "video-display-symbolic"))
+            model = label(output["name"], "readout")
+            model.set_xalign(.5)
+            visual.append(model)
+            pair.append(visual)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, homogeneous=True)
+            physical = output["physical"]
+            rates = dict.fromkeys(rate_text(hz) for hz in output.get("rates", []))
+            size = f"{output['width']} × {output['height']} px"
+            scale = f"{output['scale']:.0%}" if physical else f"{output['scale']}×"
+            for title, value, detail in (
+                ("Resolution" if physical else "Logical size", size,
+                 "Active display mode" if physical else "Desktop coordinates"),
+                ("Refresh rate", rate_text(output["hz"]),
+                 "At this resolution  ·  " + " / ".join(rates) if rates else ""),
+                ("Scale" if physical else "GTK scale", scale,
+                 "Desktop scaling" if physical else "Toolkit scale factor"),
+            ):
+                stat = panel()
+                stat.set_valign(Gtk.Align.FILL)
+                reading = label(value, "readout")
+                if title == "Refresh rate" and output["hz"] > 0:
+                    reading.set_tooltip_text(f"{output['hz']:.3f} Hz")
+                line = row(title, detail, reading)
+                line.set_valign(Gtk.Align.CENTER)
+                line.set_vexpand(True)
+                stat.append(line)
+                info.append(stat)
+            pair.append(info)
+            self.display_rows.append(pair)
+            self.monitors.append(pair)
+        self.layout_displays(self.display_width)
 
     def build_audio(self):
         outer, box = screen("audio-volume-high-symbolic", "Audio",
-                            "Control the default PipeWire output and manage desktop audio devices.")
-        card = panel()
-        self.volume_label = label("Checking output…", "readout")
-        self.mute = action("Mute", self.audio_write, "set-mute", "toggle")
-        card.append(row("Output volume", "Default playback device", self.volume_label))
-        self.volume = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
-        self.volume.set_draw_value(False)
-        self.volume.add_css_class("ac-slider")
-        self.volume.connect("value-changed", self.adjust_volume)
-        card.append(self.volume)
-        self.audio_apply = action("Apply volume", self.apply_volume, primary=True)
-        buttons = Gtk.Box(spacing=10)
-        buttons.append(self.mute)
-        buttons.append(self.audio_apply)
-        card.append(buttons)
-        box.append(card)
+                            "Adjust the default PipeWire playback and recording devices.")
+        self.channels = {}
+        speakers = self.audio_card(OUTPUT, "Output volume", "speakers", "audio-speakers-symbolic")
+        mic = self.audio_card(INPUT, "Microphone", "microphone", "audio-input-microphone-symbolic")
+        audio = adaptive_pair(outer, speakers, mic, 900)
+        audio.set_homogeneous(True)
+        box.append(workspace(audio))
         devices = panel()
-        devices.append(row("Inputs and outputs", "Select headphones, speakers or a microphone.",
+        devices.append(row("Inputs and outputs", "Choose your default playback and recording devices.",
                            action("Sound settings", self.open_panel, "sound")))
-        box.append(devices)
-        self.show_volume(None)
+        box.append(workspace(devices))
         return outer
 
-    def adjust_volume(self, scale):
-        self.volume_label.set_text(f"{round(scale.get_value())}% selected")
+    def audio_card(self, target, title, art, fallback):
+        card = panel()
+        card.add_css_class("equipment")
+        card.append(label("PLAYBACK" if target == OUTPUT else "RECORDING", "kicker"))
+        card.append(hardware_art(art, 264, fallback))
+        reading = label("Checking…", "readout")
+        card.append(row(title, "Default device", reading))
+        slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        slider.set_draw_value(False)
+        slider.add_css_class("ac-slider")
+        slider.connect("value-changed", lambda s: reading.set_text(f"{round(s.get_value())}% selected"))
+        card.append(slider)
+        buttons = Gtk.Box(spacing=10, homogeneous=True)
+        mute = action("Mute", self.audio_write, "set-mute", "toggle", target)
+        apply = action("Apply volume", self.apply_volume, target, primary=True)
+        buttons.append(mute)
+        buttons.append(apply)
+        card.append(buttons)
+        self.channels[target] = slider, reading, mute, apply
+        self.show_volume(None, target)
+        return card
 
-    def apply_volume(self, button):
-        self.audio_write(button, "set-volume", f"{round(self.volume.get_value())}%")
+    def apply_volume(self, button, target=OUTPUT):
+        slider = self.channels[target][0]
+        self.audio_write(button, "set-volume", f"{round(slider.get_value())}%", target)
 
-    def audio_write(self, _, verb, value):
+    def audio_write(self, _, verb, value, target=OUTPUT):
         def update():
-            result = command(["wpctl", verb, "@DEFAULT_AUDIO_SINK@", value], timeout=3)
-            return result.returncode, sound_state()
+            result = command(["wpctl", verb, target, value], timeout=3)
+            return result.returncode, sound_state(target)
 
         def done(result):
             code, state = result
-            self.show_volume(state)
+            self.show_volume(state, target)
             if code:
-                self.toast("Could not change the audio output.")
+                self.toast("Could not change the audio device.")
 
-        self.jobs.submit("audio change", update, done, periodic=True)
+        self.jobs.submit("audio change " + target, update, done, periodic=True)
 
-    def show_volume(self, state):
-        for widget in (self.volume, self.audio_apply, self.mute):
+    def show_volume(self, state, target=OUTPUT):
+        slider, reading, mute, apply = self.channels[target]
+        for widget in (slider, apply, mute):
             widget.set_sensitive(state is not None)
         if state is None:
-            self.volume_label.set_text("No wpctl output available")
+            reading.set_text("Unavailable")
+            mute.set_label("Mute")
             return
         percent, muted = state
-        self.volume.set_value(min(100, percent))
-        self.volume_label.set_text(f"{percent}%" + (" · Muted" if muted else ""))
-        self.mute.set_label("Unmute" if muted else "Mute")
+        slider.set_range(0, max(100, percent))
+        slider.set_value(percent)
+        reading.set_text(f"{percent}%" + (" · Muted" if muted else ""))
+        mute.set_label("Unmute" if muted else "Mute")
 
     def build_updates(self):
         outer, box = screen("software-update-available-symbolic", "Update Center",
@@ -218,5 +292,7 @@ class Utilities:
             self.refresh_displays()
         elif name == "audio":
             self.jobs.submit("audio status", sound_state, self.show_volume, periodic=True)
+            self.jobs.submit("mic status", lambda: sound_state(INPUT),
+                             lambda state: self.show_volume(state, INPUT), periodic=True)
         elif name == "updates":
             self.jobs.submit("service status", service_status, self.show_services, periodic=True)

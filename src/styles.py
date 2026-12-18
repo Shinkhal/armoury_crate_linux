@@ -342,25 +342,56 @@ window .section-body entry, window .section-body dropdown > button {
     padding: 4px 9px; min-height: 30px; color: #f3f4f7;
 }
 window .section-body flowboxchild { padding: 0; }
-window .section-body .monitor-stat { padding: 12px 16px; border-top: 2px solid #fa254e; }
-window .section-body .monitor-stat:nth-child(2) { border-top-color: #9b7bff; }
-window .section-body .monitor-stat:nth-child(3) { border-top-color: #59cde5; }
-window .section-body .monitor-stat:nth-child(4) { border-top-color: #fa9e53; }
 window .monitor-stat .kicker { color: #adb3c1; }
-window .section-body .shortcut-copy { padding: 10px 4px; }
-window button.shortcut-gpu { background: linear-gradient(120deg, #21141d, #111218); border-top: 2px solid #ff3255; }
-window button.shortcut-lighting { background: linear-gradient(120deg, #1d182b, #111218); border-top: 2px solid #9978ff; }
-window button.shortcut-lighting .shortcut-value { color: #bdacff; }
 window .section-body .lighting-effects-panel { background: linear-gradient(150deg, #15151d, #0d0d11); }
 window .section-body button.lighting-effect-button:checked { border-color: #ff3a61; background: #361422; }
 window .section-body button.battery-mode-card { padding: 15px 18px; }
-window .section-body button.battery-limit-60.active { background: linear-gradient(110deg, #14271e, #0d1413); border-color: #58c17d; box-shadow: inset 3px 0 #58c17d; }
-window .section-body button.battery-limit-80.active { background: linear-gradient(110deg, #112633, #0c131a); border-color: #37bee3; box-shadow: inset 3px 0 #37bee3; }
-window .section-body button.battery-limit-100.active { background: linear-gradient(110deg, #302316, #161310); border-color: #f3ae49; box-shadow: inset 3px 0 #f3ae49; }
 window .section-body .battery-mode-card.active .battery-mode-radio, window .section-body .battery-mode-card.active .battery-mode-caption { color: #f5f6fa; }
 window .gpu-mode-card .gpu-symbol { color: #ccd2dd; }
 window .gpu-mode-card.active .gpu-symbol { color: #ff365e; }
 window .gpu-mode-card.pending .gpu-symbol { color: #efb65b; }
+
+window .section-body button.hardware-tile, window .section-body button.limit-choice {
+    background: radial-gradient(ellipse at 50% 38%, #22252d, #101116);
+    border: 1px solid #383b45; border-radius: 9px; padding: 6px;
+    box-shadow: none; color: #eef0f5;
+}
+window .section-body button.hardware-tile:hover, window .section-body button.limit-choice:hover {
+    background: #20222a; border-color: #717684;
+}
+window .section-body button.hardware-tile:checked {
+    background: radial-gradient(ellipse at 50% 60%, #351321, #171217);
+    border-color: #ee385c;
+}
+window .section-body button.hardware-tile .shortcut-value {
+    margin-top: 0; font-size: 12px; color: #c6cad5;
+}
+window .section-body button.limit-choice.active {
+    background: #231d20; border-color: #ff526e;
+}
+window .section-body button.limit-choice.battery-limit-60.active { background: #10261c; border-color: #58c17d; }
+window .section-body button.limit-choice.battery-limit-80.active { background: #102330; border-color: #37bee3; }
+window .section-body button.limit-choice.battery-limit-100.active { background: #2e2415; border-color: #f3ae49; }
+window .limit-choice.active .battery-mode-radio { color: white; }
+window .limit-number { font-size: 26px; font-weight: 800; }
+window .component-line { padding: 9px 3px; border-bottom: 1px solid #2a2c34; }
+window .section-body .monitor-stat { padding: 26px 6px 12px; border-radius: 8px; }
+window .config-tile {
+    border: 1px solid #41454f; border-radius: 9px; padding: 8px;
+    background: radial-gradient(ellipse at 50% 38%, #22252d, #101116);
+}
+window .config-tile.not-supported { background: #101115; border-color: #282a32; }
+window .config-tile.not-supported image { color: #797f8c; }
+window .config-tile.not-supported .control-title { color: #afb4c1; }
+window .config-tile .disabled-label {
+    color: #a4aab7; font-size: 12px; font-weight: 600;
+}
+window .section-body .equipment {
+    background: radial-gradient(ellipse at 50% 36%, #292b35, #121319);
+    border-radius: 9px; padding: 22px;
+}
+window .section-body .suite-panel .readout { font-size: 24px; }
+window .monitor-stat .readout { font-size: 19px; }
 """
 
 CSS = CSS.replace(b"__CHASSIS__", (Path(__file__).resolve().parent / "art" / "chassis.jpg").as_uri().encode("ascii"))

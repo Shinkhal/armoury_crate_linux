@@ -3,9 +3,11 @@ import os
 
 import gi
 
+gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gtk
+from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk
 
 from config import ASSET_DIR
 
@@ -136,3 +138,38 @@ def action(title, callback, *args, primary=False):
 def clear_children(container):
     while child := container.get_first_child():
         container.remove(child)
+
+
+def hardware_art(name, size, fallback):
+    """Use bundled artwork in both source and installed builds."""
+    path = os.path.join(os.path.dirname(__file__), "..", "art", name + ".png")
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, size, size, True)
+        # Gtk.Image treats pixbufs as theme icons. Give the picture its own allocation.
+        widget = Gtk.Picture.new_for_pixbuf(pixbuf)
+        widget.set_size_request(size, size)
+        widget.set_can_shrink(False)
+    except GLib.Error:
+        widget = Gtk.Image.new_from_icon_name(fallback)
+        widget.set_pixel_size(min(48, size))
+    widget.set_halign(Gtk.Align.CENTER)
+    widget.set_valign(Gtk.Align.CENTER)
+    return widget
+
+
+def centered_tiles(children, side, gap=14):
+    row = Gtk.Box(spacing=gap, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+    row.set_homogeneous(True)
+    for tile in children:
+        tile.set_size_request(side, side)
+        tile.set_hexpand(False)
+        tile.set_vexpand(False)
+        row.append(tile)
+    return row
+
+
+def workspace(child, width=1360):
+    clamp = Adw.Clamp(maximum_size=width, tightening_threshold=int(width * .76))
+    clamp.set_child(child)
+    clamp.set_valign(Gtk.Align.START)
+    return clamp

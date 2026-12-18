@@ -32,11 +32,13 @@ class BatteryPage:
         preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         preview.add_css_class("battery-preview-panel")
         preview.set_size_request(330, -1)
-        preview.set_vexpand(True)
+        preview.set_hexpand(True)
         preview_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         preview_header.append(label("CHARGE LIMIT", "battery-preview-heading"))
+        preview_header.get_first_child().set_wrap(False)
         preview_header.append(Gtk.Box(hexpand=True))
         preview_header.append(label("ASUS FIRMWARE", "battery-preview-badge"))
+        preview_header.get_last_child().set_wrap(False)
         preview.append(preview_header)
 
         battery_art = Gtk.Overlay()
@@ -46,6 +48,10 @@ class BatteryPage:
         self.battery_visual.set_hexpand(True)
         self.battery_visual.add_css_class("battery-visual")
         self.battery_visual.set_draw_func(self.draw_battery_visual)
+        self._fill_level = float(self.selected_limit)
+        self._fill_tick = None
+        self.battery_visual.connect("map", self._start_fill)
+        self.battery_visual.connect("unmap", self._stop_fill)
         battery_art.set_child(self.battery_visual)
         self.battery_visual_value = label(f"{self.selected_limit}%", "battery-visual-value")
         self.battery_visual_value.set_halign(Gtk.Align.CENTER)
@@ -59,54 +65,43 @@ class BatteryPage:
         self.battery_visual_hint.set_halign(Gtk.Align.CENTER)
         preview.append(self.battery_visual_hint)
 
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        right = panel()
         right.set_hexpand(True)
-        right.set_vexpand(True)
+        right.append(Gtk.Box(vexpand=True))
         right.append(label("Charging mode", "control-title"))
-
-        modes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
-        modes.add_css_class("battery-mode-list")
+        right.append(label("Select a limit to apply it immediately.", "section-copy"))
         self.battery_mode_buttons = {}
         self.battery_mode_indicators = {}
-        for limit, title, description, caption, _icon in BATTERY_MODES:
+        for limit, title, description, caption, _icon in reversed(BATTERY_MODES):
             button = Gtk.Button()
-            button.add_css_class("battery-mode-card")
+            button.add_css_class("limit-choice")
             button.add_css_class(f"battery-limit-{limit}")
-            card_content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
-            radio = label("○", "battery-mode-radio")
-            radio.set_valign(Gtk.Align.CENTER)
-            header.append(radio)
-            title_label = label(title, "battery-mode-title")
-            title_label.set_hexpand(True)
-            title_label.set_halign(Gtk.Align.START)
-            header.append(title_label)
-            header.append(label(f"{limit}%", "battery-mode-limit"))
-            card_content.append(header)
-            description_label = label(description, "battery-mode-description")
-            description_label.set_wrap(True)
-            description_label.set_xalign(0)
-            card_content.append(description_label)
-            caption_label = label(caption.upper(), "battery-mode-caption")
-            caption_label.set_xalign(0)
-            card_content.append(caption_label)
-            button.set_child(card_content)
-            button.set_hexpand(True)
+            button.set_tooltip_text(f"{title} · {description}")
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
+            indicator = label("○", "battery-mode-radio")
+            for part in (indicator, label(f"{limit}%", "limit-number"),
+                         label({60: "Desk", 80: "Daily", 100: "Travel"}[limit], "control-title")):
+                part.set_xalign(.5)
+                body.append(part)
+            button.set_child(body)
             button.connect("clicked", self.on_battery_mode_selected, limit)
-            modes.append(button)
             self.battery_mode_buttons[limit] = button
-            self.battery_mode_indicators[limit] = radio
-        right.append(modes)
-
-        once = action("Charge to 100% once", self.on_oneshot)
-        once.set_tooltip_text("Request one full charge from asusctl")
-        right.append(once)
+            self.battery_mode_indicators[limit] = indicator
+        right.append(centered_tiles(self.battery_mode_buttons.values(), 132, 10))
+        self.mode_explanation = label("", "section-copy")
+        self.mode_explanation.set_max_width_chars(48)
+        right.append(self.mode_explanation)
+        right.append(Gtk.Separator())
+        right.append(action("Charge to 100% once", self.on_oneshot))
         self.limit_feedback = label("", "battery-feedback")
         self.limit_feedback.set_wrap(True)
         right.append(self.limit_feedback)
 
-        columns = adaptive_pair(scroll, right, preview, 800)
-        page.append(columns)
+        self.limit_feedback.set_max_width_chars(48)
+        right.append(Gtk.Box(vexpand=True))
+        columns = adaptive_pair(scroll, preview, right, 940)
+        columns.set_vexpand(False)
+        page.append(workspace(columns, 1240))
 
         live_footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         live_footer.add_css_class("battery-live-footer")
@@ -115,6 +110,7 @@ class BatteryPage:
         live_header.append(label("LIVE BATTERY STATUS", "battery-section-title"))
         live_header.append(Gtk.Box(hexpand=True))
         live_header.append(label("● LIVE", "battery-live-indicator"))
+        live_header.get_first_child().set_wrap(False)
         live_footer.append(live_header)
         live_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         live_grid.set_homogeneous(True)
@@ -125,7 +121,7 @@ class BatteryPage:
         self.battery_charge_value = self.add_battery_live_item(live_grid, "CHARGE STATE", "Checking…")
         self.battery_control_value = self.add_battery_live_item(live_grid, "CONTROL", "Firmware controlled")
         live_footer.append(live_grid)
-        page.insert_child_after(live_footer, page.get_first_child())
+        page.append(workspace(live_footer, 1240))
 
         scroll.set_child(page)
         outer.append(scroll)
@@ -170,6 +166,34 @@ class BatteryPage:
             self.limit_feedback.set_text(f"Requested {value}%; system reports {confirmed if confirmed is not None else 'no value'}. Please refresh or inspect asusd.")
             self.toast("Battery limit did not verify — see status below")
 
+    def _stop_fill(self, area):
+        if self._fill_tick is not None:
+            area.remove_tick_callback(self._fill_tick)
+            self._fill_tick = None
+
+    def _start_fill(self, area, opening=True):
+        self._stop_fill(area)
+        target = self.selected_limit
+        start = 0.0 if opening else self._fill_level
+        if not area.get_mapped() or not area.get_settings().get_property("gtk-enable-animations"):
+            self._fill_level = target
+            area.queue_draw()
+            return
+        self._fill_level = start
+        began = GLib.get_monotonic_time()
+        duration = 650_000 if opening else 380_000
+
+        def frame(widget, clock):
+            t = min(1.0, max(0.0, (clock.get_frame_time() - began) / duration))
+            self._fill_level = start + (target - start) * (1 - (1 - t) ** 3)
+            widget.queue_draw()
+            if t >= 1:
+                self._fill_tick = None
+                return False
+            return True
+
+        self._fill_tick = area.add_tick_callback(frame)
+
     def draw_battery_visual(self, _area, cr, width, height):
         accent = {
             100: (1.0, .72, .20),
@@ -212,17 +236,20 @@ class BatteryPage:
         inner_y = top + 12
         inner_w = body_w - 22
         inner_h = body_h - 24
-        fill_h = inner_h * self.selected_limit / 100
+        fill_h = inner_h * getattr(self, "_fill_level", self.selected_limit) / 100
         fill_y = inner_y + inner_h - fill_h
         cr.set_source_rgba(accent[0], accent[1], accent[2], .16)
         rounded_rect(inner_x, inner_y, inner_w, inner_h, 9)
         cr.fill()
-        cr.set_source_rgba(*accent, .46)
-        rounded_rect(inner_x + 2, fill_y, inner_w - 4, fill_h - 2, 8)
-        cr.fill()
-        cr.set_source_rgba(1, 1, 1, .09)
-        rounded_rect(inner_x + 7, fill_y + 5, 5, max(8, fill_h - 16), 3)
-        cr.fill()
+        if fill_h > 2:
+            radius = min(8, (fill_h - 2) / 2)
+            cr.set_source_rgba(*accent, .46)
+            rounded_rect(inner_x + 2, fill_y, inner_w - 4, fill_h - 2, radius)
+            cr.fill()
+        if fill_h > 24:
+            cr.set_source_rgba(1, 1, 1, .09)
+            rounded_rect(inner_x + 7, fill_y + 5, 5, fill_h - 16, 3)
+            cr.fill()
         for segment in range(1, 5):
             y = inner_y + inner_h * segment / 5
             cr.set_source_rgba(.03, .08, .09, .25)
@@ -241,11 +268,16 @@ class BatteryPage:
 
     def set_battery_mode(self, value):
         value = nearest_charge_limit(value)
+        changed = getattr(self, "selected_limit", None) != value
         self.selected_limit = value
         if hasattr(self, "battery_visual_value"):
             self.battery_visual_value.set_text(f"{value}%")
             mode_title = next(title for limit, title, *_rest in BATTERY_MODES if limit == value)
             self.battery_visual_label.set_text(mode_title)
+            self.mode_explanation.set_text(next(description for limit, _, description, *_ in BATTERY_MODES
+                                                if limit == value))
+            if changed:
+                self._start_fill(self.battery_visual, opening=False)
             self.battery_visual.queue_draw()
         for limit, button in getattr(self, "battery_mode_buttons", {}).items():
             selected = limit == value
@@ -255,7 +287,7 @@ class BatteryPage:
                 button.remove_css_class("active")
             indicator = getattr(self, "battery_mode_indicators", {}).get(limit)
             if indicator is not None:
-                indicator.set_text("◉" if selected else "○")
+                indicator.set_text("✓" if selected else "○")
 
     def on_battery_mode_selected(self, _button, value):
         self.set_battery_mode(value)

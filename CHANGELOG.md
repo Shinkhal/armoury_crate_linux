@@ -3,6 +3,12 @@
 Notable user-facing changes are listed here. Older release details are
 available in the [GitHub releases](https://github.com/Shinkhal/armoury_crate_linux/releases).
 
+## 1.0.2 — 2026-12-31
+
+- Apply playback and microphone volume as their sliders move.
+- Add a hardware brightness slider for displays with a backlight exposed by GNOME.
+- Add a refresh-rate selector for compatible GNOME display modes at the current resolution and scale.
+
 ## 0.4.2 — 2026-12-08
 
 - Show the active service-managed GPU mode instead of stale firmware flags.

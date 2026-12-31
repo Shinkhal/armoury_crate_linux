@@ -7,7 +7,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from components.widgets import action, clear_children, label, panel, screen
 from components.widgets import hardware_art, adaptive_pair, workspace
-from hardware.displays import read_mutter, display_name, rate_text
+from hardware.displays import (MUTTER, MUTTER_PATH, display_name, rate_text, read_brightness,
+                               read_mutter, set_brightness, set_refresh_rate)
 from config import TELEMETRY_REFRESH_SECONDS
 from hardware.asus import command
 from preferences import BUILD, INTERVALS, RELEASES, release_status
@@ -74,6 +75,18 @@ class Utilities:
         self.display_width = outer.get_hadjustment()
         self.display_width.connect("notify::page-size", self.layout_displays)
         box.append(workspace(self.monitors))
+        brightness = panel()
+        self.brightness_reading = label("Checking…", "readout")
+        brightness.append(row("Brightness", "Display backlight", self.brightness_reading))
+        self.brightness_slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.brightness_slider.set_draw_value(False)
+        self.brightness_slider.add_css_class("ac-slider")
+        self.brightness_slider.update_property([Gtk.AccessibleProperty.LABEL], ["Display brightness"])
+        self.brightness_slider.set_sensitive(False)
+        self.brightness_handler = self.brightness_slider.connect("value-changed", self.change_brightness)
+        self.brightness_connector = None
+        brightness.append(self.brightness_slider)
+        box.append(workspace(brightness))
         tools = panel()
         buttons = Gtk.Box(spacing=10)
         buttons.append(action("Rescan", self.refresh_displays))
@@ -81,7 +94,56 @@ class Utilities:
         buttons.append(action("Display settings", self.open_panel, "display", primary=True))
         tools.append(row("Desktop controls", "Arrange monitors, change modes or manage colour.", buttons))
         box.append(workspace(tools))
+        self.display_proxy = None
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+                                 None, MUTTER, MUTTER_PATH, MUTTER, None, self.watch_display)
         return outer
+
+    def watch_display(self, _, result):
+        if self.closed_for_updates:
+            return
+        try:
+            self.display_proxy = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            return
+        self.display_proxy.connect("g-signal", self.display_signal)
+        self.display_proxy.connect("g-properties-changed", self.display_properties_changed)
+
+    def display_signal(self, _, sender, name, parameters):
+        if name == "MonitorsChanged" and self.stack.get_visible_child_name() == "display":
+            self.refresh_displays()
+
+    def display_properties_changed(self, _, changed, invalidated):
+        if self.stack.get_visible_child_name() == "display":
+            if changed.lookup_value("Backlight", None) is not None or "Backlight" in invalidated:
+                self.refresh_brightness()
+
+    def refresh_brightness(self):
+        self.jobs.submit("display brightness", read_brightness, self.show_brightness, periodic=True)
+
+    def show_brightness(self, state):
+        self.brightness_connector = state[0] if state is not None else None
+        self.brightness_slider.set_sensitive(state is not None)
+        if state is None:
+            self.brightness_reading.set_text("Unavailable")
+            return
+        _, percent = state
+        with self.brightness_slider.handler_block(self.brightness_handler):
+            self.brightness_slider.set_value(percent)
+        self.brightness_reading.set_text(f"{percent}%")
+
+    def change_brightness(self, slider):
+        connector = self.brightness_connector
+        percent = round(slider.get_value())
+        self.brightness_reading.set_text(f"{percent}%")
+
+        def done(result):
+            success, state = result
+            self.show_brightness(state)
+            if not success:
+                self.toast("Could not change display brightness.")
+
+        self.jobs.submit("display brightness", lambda: set_brightness(connector, percent), done)
 
     def layout_displays(self, adjustment, *_):
         wide = adjustment.get_page_size() >= 850
@@ -90,7 +152,25 @@ class Utilities:
 
     def refresh_displays(self, *_):
         # GDK runs on GTK. Mutter supplies the actual mode and fractional scale.
-        self.jobs.submit("display modes", read_mutter, self.show_displays)
+        if not self.jobs.busy("display mode change"):
+            self.jobs.submit("display modes", read_mutter, self.show_displays)
+        self.refresh_brightness()
+
+    def change_refresh_rate(self, selector, _, output):
+        selected = selector.get_selected()
+        modes = output["modes"]
+        if selected >= len(modes) or self.jobs.busy("display mode change"):
+            return
+        self.monitors.set_sensitive(False)
+
+        def done(success):
+            self.monitors.set_sensitive(True)
+            if not success:
+                self.toast("Could not change the refresh rate.")
+            self.refresh_displays()
+
+        self.jobs.submit("display mode change",
+                         lambda: set_refresh_rate(output["connector"], modes[selected]), done)
 
     def show_displays(self, outputs):
         clear_children(self.monitors)
@@ -121,20 +201,25 @@ class Utilities:
             pair.append(visual)
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, homogeneous=True)
             physical = output["physical"]
-            rates = dict.fromkeys(rate_text(hz) for hz in output.get("rates", []))
             size = f"{output['width']} × {output['height']} px"
             scale = f"{output['scale']:.0%}" if physical else f"{output['scale']}×"
             for title, value, detail in (
                 ("Resolution" if physical else "Logical size", size,
                  "Active display mode" if physical else "Desktop coordinates"),
-                ("Refresh rate", rate_text(output["hz"]),
-                 "At this resolution  ·  " + " / ".join(rates) if rates else ""),
+                ("Refresh rate", rate_text(output["hz"]), ""),
                 ("Scale" if physical else "GTK scale", scale,
                  "Desktop scaling" if physical else "Toolkit scale factor"),
             ):
                 stat = panel()
                 stat.set_valign(Gtk.Align.FILL)
-                reading = label(value, "readout")
+                modes = output.get("modes", [])
+                if title == "Refresh rate" and len(modes) > 1:
+                    reading = Gtk.DropDown.new_from_strings([rate_text(hz) for hz in output["rates"]])
+                    reading.set_selected(modes.index(output["current_mode"]))
+                    reading.update_property([Gtk.AccessibleProperty.LABEL], ["Refresh rate"])
+                    reading.connect("notify::selected", self.change_refresh_rate, output)
+                else:
+                    reading = label(value, "readout")
                 if title == "Refresh rate" and output["hz"] > 0:
                     reading.set_tooltip_text(f"{output['hz']:.3f} Hz")
                 line = row(title, detail, reading)
@@ -172,21 +257,20 @@ class Utilities:
         slider = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
         slider.set_draw_value(False)
         slider.add_css_class("ac-slider")
-        slider.connect("value-changed", lambda s: reading.set_text(f"{round(s.get_value())}% selected"))
+        slider.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        handler = slider.connect("value-changed", self.change_volume, target)
         card.append(slider)
-        buttons = Gtk.Box(spacing=10, homogeneous=True)
         mute = action("Mute", self.audio_write, "set-mute", "toggle", target)
-        apply = action("Apply volume", self.apply_volume, target, primary=True)
-        buttons.append(mute)
-        buttons.append(apply)
-        card.append(buttons)
-        self.channels[target] = slider, reading, mute, apply
+        card.append(mute)
+        self.channels[target] = slider, reading, mute, handler
         self.show_volume(None, target)
         return card
 
-    def apply_volume(self, button, target=OUTPUT):
-        slider = self.channels[target][0]
-        self.audio_write(button, "set-volume", f"{round(slider.get_value())}%", target)
+    def change_volume(self, slider, target):
+        _, reading, mute, _ = self.channels[target]
+        percent = round(slider.get_value())
+        reading.set_text(f"{percent}%" + (" · Muted" if mute.get_label() == "Unmute" else ""))
+        self.audio_write(None, "set-volume", f"{percent}%", target)
 
     def audio_write(self, _, verb, value, target=OUTPUT):
         def update():
@@ -195,23 +279,32 @@ class Utilities:
 
         def done(result):
             code, state = result
-            self.show_volume(state, target)
+            if verb != "set-mute" or not self.jobs.busy("volume " + target):
+                self.show_volume(state, target)
+            else:
+                self.channels[target][2].set_sensitive(state is not None)
+                self.channels[target][2].set_label("Unmute" if state and state[1] else "Mute")
             if code:
                 self.toast("Could not change the audio device.")
 
-        self.jobs.submit("audio change " + target, update, done, periodic=True)
+        key = "volume " + target
+        if verb == "set-mute":
+            key = "mute " + target
+            self.channels[target][2].set_sensitive(False)
+        self.jobs.submit(key, update, done)
 
     def show_volume(self, state, target=OUTPUT):
-        slider, reading, mute, apply = self.channels[target]
-        for widget in (slider, apply, mute):
-            widget.set_sensitive(state is not None)
+        slider, reading, mute, handler = self.channels[target]
+        slider.set_sensitive(state is not None)
+        mute.set_sensitive(state is not None and not self.jobs.busy("mute " + target))
         if state is None:
             reading.set_text("Unavailable")
             mute.set_label("Mute")
             return
         percent, muted = state
-        slider.set_range(0, max(100, percent))
-        slider.set_value(percent)
+        with slider.handler_block(handler):
+            slider.set_range(0, max(100, percent))
+            slider.set_value(percent)
         reading.set_text(f"{percent}%" + (" · Muted" if muted else ""))
         mute.set_label("Unmute" if muted else "Mute")
 
@@ -291,8 +384,8 @@ class Utilities:
         elif name == "display":
             self.refresh_displays()
         elif name == "audio":
-            self.jobs.submit("audio status", sound_state, self.show_volume, periodic=True)
-            self.jobs.submit("mic status", lambda: sound_state(INPUT),
-                             lambda state: self.show_volume(state, INPUT), periodic=True)
+            for target in (OUTPUT, INPUT):
+                self.jobs.submit("volume " + target, lambda target=target: sound_state(target),
+                                 lambda state, target=target: self.show_volume(state, target), periodic=True)
         elif name == "updates":
             self.jobs.submit("service status", service_status, self.show_services, periodic=True)

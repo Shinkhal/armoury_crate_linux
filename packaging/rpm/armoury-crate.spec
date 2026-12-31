@@ -37,6 +37,10 @@ install -Dpm 0644 %{_sourcedir}/armoury-crate.svg %{buildroot}%{_datadir}/icons/
 %{_datadir}/icons/hicolor/scalable/apps/armoury-crate.svg
 
 %changelog
+* Thu Dec 31 2026 Shinkhal Sinha <shinkhalsinha@gmail.com> - 1.0.2-1
+- Apply audio volume changes as sliders move
+- Add GNOME display brightness and refresh-rate controls
+
 * Tue Dec 08 2026 Shinkhal Sinha <shinkhalsinha@gmail.com> - 0.4.2-1
 - Use service-managed GPU state and simplify GPU switching to one logout prompt
 

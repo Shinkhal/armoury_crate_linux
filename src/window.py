@@ -105,6 +105,9 @@ class ArmouryWindow(
                 GLib.source_remove(source_id)
                 setattr(self, attribute, None)
         self.closed_for_updates = True
+        if self.display_proxy is not None:
+            self.display_proxy.disconnect_by_func(self.display_signal)
+            self.display_proxy.disconnect_by_func(self.display_properties_changed)
         self.jobs.close()
         return False
 
